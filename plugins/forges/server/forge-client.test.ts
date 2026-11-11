@@ -257,7 +257,13 @@ describe("ForgeClient.createIssue (issue #200)", () => {
 
   it("attaches labels when provided", async () => {
     let init: RequestInit | undefined;
-    stubFetch((_url, requestInit) => {
+    stubFetch((url, requestInit) => {
+      if (url.includes("/api/v1/repos/owner/repo/labels")) {
+        return jsonResponse([
+          { id: 101, name: "kind/feature" },
+          { id: 102, name: "target/forges" },
+        ]);
+      }
       init = requestInit;
       return jsonResponse({ number: 7 });
     });
@@ -270,7 +276,7 @@ describe("ForgeClient.createIssue (issue #200)", () => {
     assert.equal(number, 7);
     assert.deepEqual(JSON.parse(String(init?.body)), {
       title: "Labeled",
-      labels: ["kind/feature", "target/forges"],
+      labels: [101, 102],
     });
   });
 
