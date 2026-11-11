@@ -382,7 +382,7 @@ Each rule is verified against this repo's code or the orchestrator skill.
 | `paseo ls --json` / `paseo workspace ls --json` | Live agents / workspaces. |
 | `paseo send --no-wait <id> <msg>` | Deliver a message without waiting for the target turn to complete. |
 | `fleet-tool envelope` | Agent envelope footer for comments. |
-| `node scripts/forgejo-hook.mjs` | The hook daemon itself. Paseo service, or global under systemd `--user` (`forgejo-hook.service`). |
+| `uppidi-fleet` plugin (`startHookRouter()`) | The hook router itself. Runs in-process in the Paseo daemon — no standalone script or systemd unit on this fleet. |
 
 ### 10.2 Files and registries (Daemon & Backend State)
 > [!NOTE]
@@ -400,7 +400,7 @@ Each rule is verified against this repo's code or the orchestrator skill.
 | `~/.paseo/plugin-data/<namespace>/uppidi-fleet/settings.json` | Plugin settings (`hookHost`/`hookPort`) | Resolved automatically by `scripts/frontdesk-info` |
 | `~/.paseo/agents/*/<id>.json` | Persisted per-agent metadata | `paseo ls --json`, `scripts/agent-health-check` |
 | `~/.paseo/model-health.json` | Model circuit-breaker cache | `scripts/paseo-probe status` |
-| `~/.config/systemd/user/forgejo-hook.service` | Global daemon lifecycle unit | Host administration only |
+| `~/.paseo/daemon.log` | Paseo daemon log (incl. plugin hook router output) | Host administration only (`journalctl --user -u paseo`) |
 | `forgejo/agent-workflow.yaml` | Canonical label catalogue | Repository file |
 | `forgejo/labels/base-v1.json` | Synced label payloads | Repository file |
 
