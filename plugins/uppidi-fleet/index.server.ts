@@ -49,6 +49,7 @@ import {
   uppidiAuditCheckContract,
   uppidiAuditSummaryContract,
   uppidiModelTelemetryQueryContract,
+  uppidiTokenUsageQueryContract,
   forgeActionRunsContract,
   uppidiPlaybooksContract,
   uppidiSetPlaybookContract,
@@ -110,6 +111,7 @@ import {
 } from "./server/playbooks.js";
 import {
   handleUppidiModelTelemetryQuery,
+  handleUppidiTokenUsageQuery,
   setupTelemetryTap,
 } from "./server/telemetry.js";
 import { handleFleetToolList, handleFleetToolExecute } from "./server/mcp.js";
@@ -232,6 +234,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(uppidiAuditCheckContract, handleUppidiAuditCheck);
   server.handle(uppidiAuditSummaryContract, handleUppidiAuditSummary);
   server.handle(uppidiModelTelemetryQueryContract, handleUppidiModelTelemetryQuery);
+  server.handle(uppidiTokenUsageQueryContract, handleUppidiTokenUsageQuery);
   server.handle(forgeActionRunsContract, handleForgeActionRuns);
   server.handle(uppidiPlaybooksContract, handleUppidiPlaybooks);
   server.handle(uppidiSetPlaybookContract, handleUppidiSetPlaybook);
@@ -270,6 +273,7 @@ export default function contribute(server: PluginServerContext) {
     id: "uppidi-fleet-timeline-telemetry",
     contracts: {
       query: uppidiModelTelemetryQueryContract as any,
+      tokenUsageQuery: uppidiTokenUsageQueryContract as any,
     },
     serverTap: (srv) => setupTelemetryTap(srv),
   });

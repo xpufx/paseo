@@ -18,7 +18,28 @@ import type {
   UppidiModelTelemetryQueryOutput,
   ModelTelemetrySummary,
   ModelCompositeIndices,
+  TokenUsageQueryInput,
+  TokenUsageQueryOutput,
 } from "../shared/contracts.js";
+import {
+  recordTurnTokenUsage,
+  classifyTurnIdleMaintenance,
+  handleUppidiTokenUsageQuery,
+  TokenUsageStore,
+  setTokenUsageStorePathForTest,
+  getTokenUsageStorePath,
+  clearTokenUsageStoresForTest,
+} from "./telemetry-store.js";
+
+export {
+  recordTurnTokenUsage,
+  classifyTurnIdleMaintenance,
+  handleUppidiTokenUsageQuery,
+  TokenUsageStore,
+  setTokenUsageStorePathForTest,
+  getTokenUsageStorePath,
+  clearTokenUsageStoresForTest,
+};
 
 let telemetryStorePathOverride: string | null = null;
 
@@ -410,6 +431,27 @@ export function setupTelemetryTap(
       try {
         const record = normalizeTurnTelemetry(rawData);
         await appendTelemetryRecord(record, options?.context ?? ctx);
+
+        // Record fixed-window RRD token usage (#1538)
+        const isIdle = classifyTurnIdleMaintenance(event, record);
+        await recordTurnTokenUsage(
+          {
+            timestamp: record.timestamp,
+            repo: record.repo,
+            agentId: record.agentId,
+            role: record.role,
+            isIdleMaintenance: isIdle,
+            promptTokens: record.inputTokens,
+            completionTokens: record.outputTokens,
+            cachedTokens: record.cachedTokens,
+            reasoningTokens: record.reasoningTokens,
+            totalTokens: record.totalTokens,
+            costUsd: record.costUsd,
+            durationMs: record.durationMs,
+          },
+          options?.context ?? ctx,
+        );
+
         if (options?.onRecord) {
           options.onRecord(record);
         }

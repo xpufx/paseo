@@ -1466,6 +1466,87 @@ export const uppidiModelTelemetryQueryContract = defineContract({
   output: UppidiModelTelemetryQueryOutputSchema,
 });
 
+// Fixed-Window Token Usage Store & RRD Rollup Contracts (#1538)
+export const TokenBucketResolutionSchema = z.enum(["5m", "1h", "1d"]);
+export type TokenBucketResolution = z.infer<typeof TokenBucketResolutionSchema>;
+
+export const TokenBucketSummarySchema = z.object({
+  slotStart: z.string(),
+  slotDurationMs: z.number(),
+  resolution: TokenBucketResolutionSchema,
+  repo: z.string().nullable().optional(),
+  agentId: z.string(),
+  role: z.string().nullable().optional(),
+  isIdleMaintenance: z.boolean().default(false),
+  promptTokens: z.number().default(0),
+  completionTokens: z.number().default(0),
+  cachedTokens: z.number().default(0),
+  reasoningTokens: z.number().default(0),
+  totalTokens: z.number().default(0),
+  costUsd: z.number().default(0),
+  turnCount: z.number().default(0),
+  durationMs: z.number().default(0),
+});
+export type TokenBucketSummary = z.infer<typeof TokenBucketSummarySchema>;
+
+export const TokenUsageTotalsSchema = z.object({
+  totalPromptTokens: z.number().default(0),
+  totalCompletionTokens: z.number().default(0),
+  totalCachedTokens: z.number().default(0),
+  totalReasoningTokens: z.number().default(0),
+  totalTokens: z.number().default(0),
+  totalCostUsd: z.number().default(0),
+  totalTurns: z.number().default(0),
+  totalDurationMs: z.number().default(0),
+  idlePromptTokens: z.number().default(0),
+  idleCompletionTokens: z.number().default(0),
+  idleCachedTokens: z.number().default(0),
+  idleReasoningTokens: z.number().default(0),
+  idleTokens: z.number().default(0),
+  idleCostUsd: z.number().default(0),
+  idleTurns: z.number().default(0),
+  idleDurationMs: z.number().default(0),
+  activePromptTokens: z.number().default(0),
+  activeCompletionTokens: z.number().default(0),
+  activeCachedTokens: z.number().default(0),
+  activeReasoningTokens: z.number().default(0),
+  activeTokens: z.number().default(0),
+  activeCostUsd: z.number().default(0),
+  activeTurns: z.number().default(0),
+  activeDurationMs: z.number().default(0),
+});
+export type TokenUsageTotals = z.infer<typeof TokenUsageTotalsSchema>;
+
+export const TokenUsageQueryInputSchema = z.object({
+  resolution: TokenBucketResolutionSchema.default("1h"),
+  window: z.enum(["24h", "7d", "30d", "all"]).optional(),
+  repo: z.string().optional(),
+  agentId: z.string().optional(),
+  role: z.string().optional(),
+  isIdleMaintenance: z.boolean().optional(),
+  since: z.number().optional(),
+  until: z.number().optional(),
+});
+export type TokenUsageQueryInput = z.infer<typeof TokenUsageQueryInputSchema>;
+
+export const TokenUsageQueryOutputSchema = z.object({
+  ok: z.boolean(),
+  resolution: TokenBucketResolutionSchema,
+  buckets: z.array(TokenBucketSummarySchema).default([]),
+  summary: TokenUsageTotalsSchema,
+  slotsCount: z.number().default(0),
+  updatedAt: z.string(),
+  error: z.string().optional(),
+});
+export type TokenUsageQueryOutput = z.infer<typeof TokenUsageQueryOutputSchema>;
+
+export const uppidiTokenUsageQueryContract = defineContract({
+  name: "uppidi-fleet.token-usage-query",
+  description: "Query space-efficient fixed-window RRD token usage rollups by repo, agent, role, and idle vs active turns",
+  input: TokenUsageQueryInputSchema,
+  output: TokenUsageQueryOutputSchema,
+});
+
 // Agent Archive Contracts (Issue #402, #1115)
 export const UppidiArchiveAgentInputSchema = z.object({
   agentId: z.string(),

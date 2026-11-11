@@ -1,6 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  TokenBucketSummarySchema,
+  TokenUsageTotalsSchema,
+  TokenUsageQueryInputSchema,
+  TokenUsageQueryOutputSchema,
+  uppidiTokenUsageQueryContract,
   UppidiIssueSchema,
   HookQueueItemSchema,
   HookStatusOutputSchema,
@@ -1606,4 +1611,78 @@ describe("uppidiPlaybooksContract and uppidiSetPlaybookContract (#1403)", () => 
     );
   });
 });
+
+describe("uppidiTokenUsageQueryContract and RRD token usage schemas (#1538)", () => {
+  it("defines typed RPC contract for fixed-window RRD token usage queries", () => {
+    assert.equal(uppidiTokenUsageQueryContract.name, "uppidi-fleet.token-usage-query");
+    assert.equal(
+      uppidiTokenUsageQueryContract.description,
+      "Query space-efficient fixed-window RRD token usage rollups by repo, agent, role, and idle vs active turns",
+    );
+  });
+
+  it("validates TokenBucketSummarySchema with dimensional and token metric fields", () => {
+    const parsed = TokenBucketSummarySchema.parse({
+      slotStart: "2026-11-11T10:00:00.000Z",
+      slotDurationMs: 300000,
+      resolution: "5m",
+      repo: "xpufx-org/paseo",
+      agentId: "agent-1",
+      role: "worker",
+      isIdleMaintenance: false,
+      promptTokens: 120,
+      completionTokens: 80,
+      cachedTokens: 40,
+      reasoningTokens: 10,
+      totalTokens: 210,
+      costUsd: 0.0015,
+      turnCount: 1,
+      durationMs: 1500,
+    });
+    assert.equal(parsed.resolution, "5m");
+    assert.equal(parsed.promptTokens, 120);
+    assert.equal(parsed.isIdleMaintenance, false);
+  });
+
+  it("validates TokenUsageTotalsSchema with full active and idle breakdown", () => {
+    const totals = TokenUsageTotalsSchema.parse({
+      totalPromptTokens: 300,
+      totalCompletionTokens: 200,
+      totalTokens: 500,
+      idlePromptTokens: 100,
+      idleCompletionTokens: 50,
+      idleTokens: 150,
+      activePromptTokens: 200,
+      activeCompletionTokens: 150,
+      activeTokens: 350,
+    });
+    assert.equal(totals.totalTokens, 500);
+    assert.equal(totals.idleTokens, 150);
+    assert.equal(totals.activeTokens, 350);
+  });
+
+  it("validates TokenUsageQueryInput and Output roundtrips", () => {
+    const input = TokenUsageQueryInputSchema.parse({
+      resolution: "1h",
+      window: "7d",
+      repo: "xpufx-org/paseo",
+      isIdleMaintenance: true,
+    });
+    assert.equal(input.resolution, "1h");
+    assert.equal(input.window, "7d");
+    assert.equal(input.isIdleMaintenance, true);
+
+    const output = TokenUsageQueryOutputSchema.parse({
+      ok: true,
+      resolution: "1h",
+      buckets: [],
+      summary: {},
+      slotsCount: 0,
+      updatedAt: new Date().toISOString(),
+    });
+    assert.equal(output.ok, true);
+    assert.equal(output.resolution, "1h");
+  });
+});
+
 

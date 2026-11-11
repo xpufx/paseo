@@ -2,11 +2,12 @@ import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, dirname } from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { NormalizedTurnTelemetry } from "paseo-plugin-helper/server";
+import { TokenUsageStore } from "./telemetry-store.js";
 import {
   normalizeRepoKey,
   candidateRepoKeys,
@@ -2005,6 +2006,91 @@ describe("hook-router HTTP server endpoints", () => {
       const body = await res.json();
       assert.equal(body.ok, true);
       assert.equal(body.window, "7d");
+    });
+  });
+
+  describe("GET /telemetry/usage (#1538)", () => {
+    it("responds with default 1h resolution and empty buckets when store is empty", async () => {
+      const res = await fetch(`http://127.0.0.1:${router.port}/telemetry/usage`);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("content-type"), "application/json");
+      const body = await res.json();
+      assert.equal(body.ok, true);
+      assert.equal(body.resolution, "1h");
+      assert.ok(Array.isArray(body.buckets));
+      assert.equal(body.buckets.length, 0);
+      assert.equal(body.summary.totalTokens, 0);
+      assert.equal(typeof body.updatedAt, "string");
+    });
+
+    it("rejects invalid resolution with 400", async () => {
+      const res = await fetch(`http://127.0.0.1:${router.port}/telemetry/usage?resolution=10m`);
+      assert.equal(res.status, 400);
+      const body = await res.json();
+      assert.equal(body.ok, false);
+      assert.match(body.error, /resolution/i);
+    });
+
+    it("rejects invalid window with 400", async () => {
+      const res = await fetch(`http://127.0.0.1:${router.port}/telemetry/usage?window=90d`);
+      assert.equal(res.status, 400);
+      const body = await res.json();
+      assert.equal(body.ok, false);
+      assert.match(body.error, /window/i);
+    });
+
+    it("records turns and returns filtered token usage metrics via GET /telemetry/usage and alias /telemetry/token-usage", async () => {
+      const rrdFile = join(dirname(router.telemetryFilePath), "token-usage-rrd.json");
+      const store = new TokenUsageStore(rrdFile);
+      const now = Date.now();
+
+      await store.recordTurn({
+        timestamp: now,
+        repo: "xpufx-org/paseo",
+        agentId: "agent-live-1",
+        role: "worker",
+        isIdleMaintenance: false,
+        promptTokens: 1000,
+        completionTokens: 250,
+        cachedTokens: 100,
+        costUsd: 0.005,
+        durationMs: 3000,
+      });
+
+      await store.recordTurn({
+        timestamp: now + 500,
+        repo: "xpufx-org/paseo",
+        agentId: "orch-live-1",
+        role: "orchestrator",
+        isIdleMaintenance: true,
+        promptTokens: 200,
+        completionTokens: 50,
+        cachedTokens: 20,
+        costUsd: 0.001,
+        durationMs: 800,
+      });
+
+      const res = await fetch(`http://127.0.0.1:${router.port}/telemetry/usage?resolution=5m`);
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.ok, true);
+      assert.equal(body.resolution, "5m");
+      assert.equal(body.buckets.length, 2);
+      assert.equal(body.summary.totalTurns, 2);
+      assert.equal(body.summary.activeTurns, 1);
+      assert.equal(body.summary.idleTurns, 1);
+      assert.equal(body.summary.activePromptTokens, 1000);
+      assert.equal(body.summary.idlePromptTokens, 200);
+      assert.equal(body.summary.totalCostUsd, 0.006);
+
+      // Test alias /telemetry/token-usage with idle filter
+      const resAlias = await fetch(`http://127.0.0.1:${router.port}/telemetry/token-usage?resolution=5m&idle=true`);
+      assert.equal(resAlias.status, 200);
+      const bodyAlias = await resAlias.json();
+      assert.equal(bodyAlias.ok, true);
+      assert.equal(bodyAlias.buckets.length, 1);
+      assert.equal(bodyAlias.buckets[0].agentId, "orch-live-1");
+      assert.equal(bodyAlias.summary.idlePromptTokens, 200);
     });
   });
 });

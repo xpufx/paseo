@@ -10,6 +10,9 @@ import {
   aggregateModelTelemetry,
   setupTelemetryTap,
   handleUppidiModelTelemetryQuery,
+  setTokenUsageStorePathForTest,
+  clearTokenUsageStoresForTest,
+  handleUppidiTokenUsageQuery,
 } from "./telemetry.js";
 import { computeSlidingAggregations } from "./metrics.js";
 import type { NormalizedTurnTelemetry } from "paseo-plugin-helper/server";
@@ -23,10 +26,14 @@ describe("uppidi-fleet in-process telemetry tap and metrics rollup (#1173)", () 
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "uppidi-telemetry-test-"));
     testFile = path.join(tempDir, "telemetry.jsonl");
     setTelemetryStorePathForTest(testFile);
+    setTokenUsageStorePathForTest(path.join(tempDir, "token-usage-rrd.json"));
+    clearTokenUsageStoresForTest();
   });
 
   afterEach(async () => {
     setTelemetryStorePathForTest(null);
+    setTokenUsageStorePathForTest(null);
+    clearTokenUsageStoresForTest();
     try {
       await fs.rm(tempDir, { recursive: true, force: true });
     } catch {}
@@ -308,5 +315,67 @@ describe("uppidi-fleet in-process telemetry tap and metrics rollup (#1173)", () 
     const summaries = await computeSlidingAggregations("7d");
     assert.equal(summaries.length, 1);
     assert.equal(summaries[0]?.model, "gemini-3.8-flash-low");
+  });
+
+  test("setupTelemetryTap records turn token metrics into fixed-window RRD store with idle vs active classification (#1538)", async () => {
+    const handlers: Record<string, (e: any) => Promise<void> | void> = {};
+    const mockServer: any = {
+      on(event: string, handler: any) {
+        handlers[event] = handler;
+        return () => {
+          delete handlers[event];
+        };
+      },
+    };
+
+    setupTelemetryTap(mockServer);
+
+    // 1. Fire turn_started and turn_ended for active worker
+    handlers["agent.turn_started"]!({
+      agent: { id: "worker-agent", role: "worker", repo: "xpufx-org/paseo" },
+    });
+
+    await handlers["agent.turn_ended"]!({
+      turnId: "turn-w1",
+      agent: {
+        id: "worker-agent",
+        role: "worker",
+        repo: "xpufx-org/paseo",
+        model: "gemini-3.8-flash-medium",
+        provider: "antigravity-acp",
+        lastUsage: { inputTokens: 500, outputTokens: 100, cachedTokens: 50 },
+      },
+      outcome: { kind: "completed" },
+    });
+
+    // 2. Fire turn_started and turn_ended for idle orchestrator sweep
+    handlers["agent.turn_started"]!({
+      agent: { id: "orch-agent", role: "orchestrator", repo: "xpufx-org/paseo" },
+    });
+
+    await handlers["agent.turn_ended"]!({
+      turnId: "turn-o1",
+      agent: {
+        id: "orch-agent",
+        role: "orchestrator",
+        repo: "xpufx-org/paseo",
+        model: "gemini-3.8-flash-low",
+        provider: "antigravity-acp",
+        lastUsage: { inputTokens: 200, outputTokens: 50, cachedTokens: 20 },
+      },
+      prompt: "Periodic fleet_board_sweep across all repos",
+      outcome: { kind: "completed" },
+    });
+
+    // Query token usage via handleUppidiTokenUsageQuery
+    const res = await handleUppidiTokenUsageQuery({ resolution: "5m" });
+    assert.equal(res.ok, true);
+    assert.equal(res.buckets.length, 2);
+    assert.equal(res.summary.totalTurns, 2);
+    assert.equal(res.summary.activeTurns, 1);
+    assert.equal(res.summary.idleTurns, 1);
+    assert.equal(res.summary.activePromptTokens, 500);
+    assert.equal(res.summary.idlePromptTokens, 200);
+    assert.equal(res.summary.totalPromptTokens, 700);
   });
 });

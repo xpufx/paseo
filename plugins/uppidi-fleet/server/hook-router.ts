@@ -52,7 +52,7 @@ import {
 import { getUppidiFleetSettingsStorage } from "./settings.js";
 import { forgejoApiGet, forgejoApiRequest, forgejoToken, resolveForgejoHost } from "./forgejo-api.js";
 import { appendRollupReceipt } from "./metrics.js";
-import { handleUppidiModelTelemetryQuery } from "./telemetry.js";
+import { handleUppidiModelTelemetryQuery, handleUppidiTokenUsageQuery } from "./telemetry.js";
 import {
   createDefaultIssuesCheckIo,
   runIssuesCheck,
@@ -14556,6 +14556,80 @@ export class HookRouter {
               role,
               provider,
               model,
+            },
+            context,
+          );
+
+          this.sendJson(res, 200, payload);
+        } catch (err: any) {
+          this.sendJson(res, 500, { ok: false, error: err?.message ?? String(err) });
+        }
+        return;
+      }
+
+      // Fixed-window token usage RRD HTTP API (#1538)
+      if (req.method === "GET" && (pathname === "/telemetry/usage" || pathname === "/telemetry/token-usage")) {
+        const rawResolution = url.searchParams.get("resolution")?.trim().toLowerCase();
+        let resolution: "5m" | "1h" | "1d" = "1h";
+        if (rawResolution) {
+          if (rawResolution === "5m" || rawResolution === "1h" || rawResolution === "1d") {
+            resolution = rawResolution;
+          } else {
+            this.sendJson(res, 400, {
+              ok: false,
+              error: `Invalid resolution '${rawResolution}'. Must be one of: 5m, 1h, 1d`,
+            });
+            return;
+          }
+        }
+
+        const rawWindow = url.searchParams.get("window")?.trim().toLowerCase();
+        let window: "24h" | "7d" | "30d" | "all" | undefined = undefined;
+        if (rawWindow) {
+          if (rawWindow === "24h" || rawWindow === "7d" || rawWindow === "30d" || rawWindow === "all") {
+            window = rawWindow;
+          } else {
+            this.sendJson(res, 400, {
+              ok: false,
+              error: `Invalid window '${rawWindow}'. Must be one of: 24h, 7d, 30d, all`,
+            });
+            return;
+          }
+        }
+
+        const repo = url.searchParams.get("repo")?.trim() || undefined;
+        const agentId = (url.searchParams.get("agentId") || url.searchParams.get("agent_id"))?.trim() || undefined;
+        const role = url.searchParams.get("role")?.trim() || undefined;
+
+        let isIdleMaintenance: boolean | undefined = undefined;
+        const rawIdle = (url.searchParams.get("isIdleMaintenance") || url.searchParams.get("idle") || url.searchParams.get("is_idle"))?.trim().toLowerCase();
+        if (rawIdle === "true" || rawIdle === "1") {
+          isIdleMaintenance = true;
+        } else if (rawIdle === "false" || rawIdle === "0") {
+          isIdleMaintenance = false;
+        }
+
+        const sinceParam = url.searchParams.get("since")?.trim();
+        const since = sinceParam ? (isNaN(Number(sinceParam)) ? Date.parse(sinceParam) : Number(sinceParam)) : undefined;
+
+        const untilParam = url.searchParams.get("until")?.trim();
+        const until = untilParam ? (isNaN(Number(untilParam)) ? Date.parse(untilParam) : Number(untilParam)) : undefined;
+
+        try {
+          const context = this.telemetryFilePath
+            ? { storage: this.telemetryFilePath }
+            : (this.server as any);
+
+          const payload = await handleUppidiTokenUsageQuery(
+            {
+              resolution,
+              window,
+              repo,
+              agentId,
+              role,
+              isIdleMaintenance,
+              since: Number.isFinite(since) ? since : undefined,
+              until: Number.isFinite(until) ? until : undefined,
             },
             context,
           );

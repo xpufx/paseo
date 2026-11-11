@@ -520,6 +520,29 @@ const PARTS = [
     note: "Measures LLM turn performance, tool thrashing, FDSI, and worker ROI. All numbers and composite indices are deterministic arithmetic over counters and turn timestamps.",
   },
   {
+    file: `${PLUGIN}/server/telemetry-store.ts`,
+    part: "Space-efficient fixed-window token usage store and RRD-style multi-resolution rollup (#1538)",
+    layer: "server",
+    label: DETERMINISTIC,
+    anchors: {
+      exports: [
+        "RESOLUTION_SPECS",
+        "TokenUsageStore",
+        "recordTurnTokenUsage",
+        "handleUppidiTokenUsageQuery",
+        "classifyTurnIdleMaintenance",
+      ],
+    },
+    evidence: [
+      [`telemetry-store.ts:12-28`, "fixed 5m/288, 1h/168, and 1d/30 interval and retention constants"],
+      [`telemetry-store.ts:191-268`, "aggregates turn token counters and evicts slots exceeding retention or slot capacity"],
+      [`telemetry-store.ts:271-290`, "evictExpiredSlots enforces strictly bounded slot count via arithmetic cutoff"],
+      [`telemetry-store.ts:292-446`, "deterministic query filtering, slot grouping, and active/idle totals calculation"],
+      [`telemetry-store.ts:566-623`, "deterministic pattern and attribute classification for idle maintenance vs active turns"],
+    ],
+    note: "Fixed-capacity circular/bucketed sliding window storage with bounded footprint and zero model inference.",
+  },
+  {
     file: `${PLUGIN}/server/metrics.ts`,
     part: "Model rollup receipts and candidate derivation from daemon counters",
     layer: "server",
@@ -1351,7 +1374,8 @@ const SUITE_NOTES = {
   "shared/contracts.test.ts": "Contract schema validation",
   "shared/sort-filter.test.ts": "Filter, sort, gauge and grouping functions",
   "server/actions.test.ts": "Multi-repo RPC aggregation, error resilience (Promise.allSettled), status filter logic, and run parsing",
-  "server/playbooks.test.ts": "Playbook profiles, canonical stage progression, transition guards, human-in-the-loop gates, and RPC handlers (#1403, #1404)"
+  "server/playbooks.test.ts": "Playbook profiles, canonical stage progression, transition guards, human-in-the-loop gates, and RPC handlers (#1403, #1404)",
+  "server/telemetry-store.test.ts": "Multi-resolution circular sliding window token usage storage, rollover eviction, bounded file size, and idle classification (#1538)"
 };
 
 // ---------------------------------------------------------------------------
