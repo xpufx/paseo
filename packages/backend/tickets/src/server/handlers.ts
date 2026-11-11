@@ -572,10 +572,12 @@ export function createTicketHandlers(options: TicketHandlerOptions = {}): Ticket
             error: `Issue #${issueNumber} not found in ${repo}`,
           };
         }
+        const repoLabels = await client.listLabels(repo);
+        const boardLabels = repoLabels ? repoLabels.map((l) => l.name) : detail.labels;
         const rawLabel = (input as { label?: unknown }).label;
         const labelError = validateSetLabel(
           typeof rawLabel === "string" ? rawLabel : "",
-          detail.labels,
+          boardLabels,
         );
         if (labelError) {
           return { number: issueNumber, labels: [], error: labelError };
@@ -587,7 +589,13 @@ export function createTicketHandlers(options: TicketHandlerOptions = {}): Ticket
               (existing) => scopeOfLabel(existing) === scope && existing !== label,
             )
           : [];
-        const labels = await client.setLabels(repo, issueNumber, [label], remove);
+        const labels = await client.setLabels(
+          repo,
+          issueNumber,
+          [label],
+          remove,
+          repoLabels ?? undefined,
+        );
         if (!labels) {
           log.warn("set-label failed", { repo, issueNumber, label });
           return { number: issueNumber, labels: [], error: "Could not update labels" };
@@ -595,7 +603,11 @@ export function createTicketHandlers(options: TicketHandlerOptions = {}): Ticket
         return { number: issueNumber, labels };
       } catch (error) {
         log.warn("set-label failed", { error: String(error) });
-        return { number: 0, labels: [], error: "Could not update labels" };
+        return {
+          number: 0,
+          labels: [],
+          error: error instanceof Error ? error.message : "Could not update labels",
+        };
       }
     },
 
@@ -665,7 +677,12 @@ export function createTicketHandlers(options: TicketHandlerOptions = {}): Ticket
         return { repo, host, number };
       } catch (error) {
         log.warn("create-issue failed", { error: String(error) });
-        return { repo: null, host: null, number: null, error: "Could not create issue" };
+        return {
+          repo: null,
+          host: null,
+          number: null,
+          error: error instanceof Error ? error.message : "Could not create issue",
+        };
       }
     },
 

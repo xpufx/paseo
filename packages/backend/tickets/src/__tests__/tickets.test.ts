@@ -36,6 +36,7 @@ import {
   ForgeGuard,
   NEGATIVE_PROBE_TTL_MS,
   ForgeClient,
+  createTicketHandlers,
   parseOriginUrl,
   parseGitDirPointer,
 } from "../server/index.js";
@@ -300,6 +301,157 @@ describe("Server: ForgeClient", () => {
     expect(result?.issues[0].title).toBe("Issue 10");
     expect(result?.issues[0].labels).toEqual(["priority/high"]);
     expect(result?.issues[0].labelDetails).toEqual([{ name: "priority/high", color: "ff0000" }]);
+  });
+
+  const mockRepoLabels = [
+    { id: 101, name: "Tier/Clean", color: "112233" },
+    { id: 102, name: "kind/feature", color: "445566" },
+    { id: 103, name: "state/wip", color: "778899" },
+    { id: 104, name: "state/triage", color: "aabbcc" },
+    { id: 105, name: "target/helper", color: "ddeeff" },
+  ];
+
+  it("resolves label names to integer IDs matching case-insensitively", async () => {
+    stubFetch((url) => {
+      expect(url).toContain("/api/v1/repos/org/repo/labels");
+      return new Response(JSON.stringify(mockRepoLabels), { status: 200 });
+    });
+
+    const client = new ForgeClient({ host: "forge.example.com" });
+    const ids = await client.resolveLabelIds("org/repo", ["tier/clean", "KIND/FEATURE"]);
+    expect(ids).toEqual([101, 102]);
+  });
+
+  it("throws clear error when requested label does not exist on repo", async () => {
+    stubFetch((url) => {
+      expect(url).toContain("/api/v1/repos/org/repo/labels");
+      return new Response(JSON.stringify(mockRepoLabels), { status: 200 });
+    });
+
+    const client = new ForgeClient({ host: "forge.example.com" });
+    await expect(
+      client.resolveLabelIds("org/repo", ["nonexistent/label"]),
+    ).rejects.toThrow("Label not found on repository org/repo: nonexistent/label");
+  });
+
+  it("createIssue resolves labels to integer IDs and sends number[] in POST payload", async () => {
+    let postBody: Record<string, unknown> | null = null;
+    stubFetch((url, init) => {
+      if (url.includes("/api/v1/repos/org/repo/labels")) {
+        return new Response(JSON.stringify(mockRepoLabels), { status: 200 });
+      }
+      if (url.includes("/api/v1/repos/org/repo/issues") && init?.method === "POST") {
+        postBody = JSON.parse(init.body as string);
+        return new Response(JSON.stringify({ number: 42, title: "Test issue" }), {
+          status: 201,
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const client = new ForgeClient({ host: "forge.example.com" });
+    const issueNumber = await client.createIssue("org/repo", {
+      title: "Test issue",
+      body: "Issue description",
+      labels: ["Tier/Clean", "kind/feature"],
+    });
+
+    expect(issueNumber).toBe(42);
+    expect(postBody).toEqual({
+      title: "Test issue",
+      body: "Issue description",
+      labels: [101, 102],
+    });
+  });
+
+  it("setLabels resolves next labels to integer IDs and calls PUT /repos/{repo}/issues/{id}/labels", async () => {
+    let putBody: Record<string, unknown> | null = null;
+    let putUrl = "";
+    stubFetch((url, init) => {
+      if (url.endsWith("/api/v1/repos/org/repo/issues/42") && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            number: 42,
+            labels: [
+              { id: 104, name: "state/triage" },
+              { id: 101, name: "Tier/Clean" },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/v1/repos/org/repo/labels")) {
+        return new Response(JSON.stringify(mockRepoLabels), { status: 200 });
+      }
+      if (url.includes("/api/v1/repos/org/repo/issues/42/labels") && init?.method === "PUT") {
+        putUrl = url;
+        putBody = JSON.parse(init.body as string);
+        return new Response(
+          JSON.stringify([
+            { id: 101, name: "Tier/Clean" },
+            { id: 103, name: "state/wip" },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const client = new ForgeClient({ host: "forge.example.com" });
+    const updated = await client.setLabels("org/repo", 42, ["state/wip"], ["state/triage"]);
+
+    expect(putUrl).toContain("/api/v1/repos/org/repo/issues/42/labels");
+    expect(putBody).toEqual({
+      labels: [101, 103],
+    });
+    expect(updated).toEqual(["Tier/Clean", "state/wip"]);
+  });
+
+  it("handleSetLabel accepts custom repository label scope on an issue with empty detail.labels", async () => {
+    stubFetch((url, init) => {
+      if (url.endsWith("/api/v1/version")) {
+        return new Response(JSON.stringify({ version: "1.21.0+forgejo" }), { status: 200 });
+      }
+      if (url.endsWith("/api/v1/repos/org/repo/issues/50") && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            number: 50,
+            title: "New issue without labels",
+            state: "open",
+            labels: [],
+            comments: 0,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/v1/repos/org/repo/issues/50/comments")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes("/api/v1/repos/org/repo/labels")) {
+        return new Response(JSON.stringify(mockRepoLabels), { status: 200 });
+      }
+      if (url.includes("/api/v1/repos/org/repo/issues/50/labels") && init?.method === "PUT") {
+        return new Response(
+          JSON.stringify([{ id: 101, name: "Tier/Clean" }]),
+          { status: 200 },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const handlers = createTicketHandlers({
+      resolveToken: () => Promise.resolve("test-token"),
+    });
+
+    const result = await handlers.handleSetLabel({
+      issueNumber: 50,
+      remoteUrl: "https://forge.example.com/org/repo.git",
+      label: "Tier/Clean",
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.number).toBe(50);
+    expect(result.labels).toEqual(["Tier/Clean"]);
   });
 });
 

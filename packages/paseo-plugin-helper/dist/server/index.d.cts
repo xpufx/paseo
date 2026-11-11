@@ -1041,7 +1041,8 @@ declare class ForgeClient {
         description: string;
     }): Promise<boolean>;
     deleteLabel(repo: string, id: number): Promise<boolean>;
-    setLabels(repo: string, issueNumber: number, add: string[], remove: string[]): Promise<string[] | null>;
+    resolveLabelIds(repo: string, names: string[], cachedLabels?: ForgejoLabel[]): Promise<number[]>;
+    setLabels(repo: string, issueNumber: number, add: string[], remove: string[], cachedRepoLabels?: ForgejoLabel[]): Promise<string[] | null>;
     addComment(repo: string, issueNumber: number, body: string): Promise<number | null>;
     createIssue(repo: string, issue: {
         title: string;

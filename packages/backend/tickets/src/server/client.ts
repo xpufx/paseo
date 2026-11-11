@@ -451,11 +451,39 @@ export class ForgeClient {
     return removed !== null;
   }
 
+  async resolveLabelIds(
+    repo: string,
+    names: string[],
+    cachedLabels?: ForgejoLabel[],
+  ): Promise<number[]> {
+    if (!names.length) return [];
+    const available = cachedLabels ?? (await this.listLabels(repo));
+    if (!available) {
+      throw new Error(`Failed to fetch labels for repository ${repo}`);
+    }
+    const resolved: number[] = [];
+    for (const name of names) {
+      const trimmed = name.trim();
+      if (!trimmed) continue;
+      const match =
+        available.find((l) => l.name === trimmed) ??
+        available.find((l) => l.name.toLowerCase() === trimmed.toLowerCase());
+      if (!match) {
+        throw new Error(`Label not found on repository ${repo}: ${trimmed}`);
+      }
+      if (!resolved.includes(match.id)) {
+        resolved.push(match.id);
+      }
+    }
+    return resolved;
+  }
+
   async setLabels(
     repo: string,
     issueNumber: number,
     add: string[],
     remove: string[],
+    cachedRepoLabels?: ForgejoLabel[],
   ): Promise<string[] | null> {
     const current = await this.request(`/repos/${repo}/issues/${issueNumber}`);
     if (!current || typeof current !== "object") return null;
@@ -464,12 +492,18 @@ export class ForgeClient {
     for (const label of add) {
       if (!next.includes(label)) next.push(label);
     }
-    const updated = await this.request(`/repos/${repo}/issues/${issueNumber}`, {
-      method: "PATCH",
-      body: JSON.stringify({ labels: next }),
+    const labelIds = await this.resolveLabelIds(repo, next, cachedRepoLabels);
+    const updated = await this.request(`/repos/${repo}/issues/${issueNumber}/labels`, {
+      method: "PUT",
+      body: JSON.stringify({ labels: labelIds }),
     });
-    if (!updated || typeof updated !== "object") return null;
-    return labelNames((updated as Record<string, unknown>).labels);
+    if (!updated) return null;
+    const updatedLabels = Array.isArray(updated)
+      ? updated
+      : typeof updated === "object"
+        ? (updated as Record<string, unknown>).labels
+        : null;
+    return labelNames(updatedLabels);
   }
 
   async addComment(repo: string, issueNumber: number, body: string): Promise<number | null> {
@@ -486,12 +520,16 @@ export class ForgeClient {
     repo: string,
     issue: { title: string; body?: string; labels?: string[] },
   ): Promise<number | null> {
+    const labelIds =
+      issue.labels && issue.labels.length
+        ? await this.resolveLabelIds(repo, issue.labels)
+        : undefined;
     const created = await this.request(`/repos/${repo}/issues`, {
       method: "POST",
       body: JSON.stringify({
         title: issue.title,
         ...(issue.body ? { body: issue.body } : {}),
-        ...(issue.labels && issue.labels.length ? { labels: issue.labels } : {}),
+        ...(labelIds && labelIds.length ? { labels: labelIds } : {}),
       }),
     });
     if (!created || typeof created !== "object") return null;
