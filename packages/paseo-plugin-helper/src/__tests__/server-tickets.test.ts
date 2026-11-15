@@ -247,4 +247,54 @@ describe("Server: ForgeClient & Ticket Handlers (Forgejo Label Mutations)", () =
       expect(result.labels).toEqual([]);
     });
   });
+
+  describe("ForgeClient.listLabels pagination", () => {
+    it("paginates beyond 50 labels until an empty page is returned", async () => {
+      const page1 = Array.from({ length: 50 }, (_, i) => ({
+        id: i + 1,
+        name: `label-${i + 1}`,
+        color: "112233",
+      }));
+      const page2 = Array.from({ length: 30 }, (_, i) => ({
+        id: i + 51,
+        name: `label-${i + 51}`,
+        color: "445566",
+      }));
+
+      const requestedPages: number[] = [];
+      stubFetch((url) => {
+        expect(url).toContain("/api/v1/repos/org/repo/labels");
+        const parsed = new URL(url);
+        const page = parseInt(parsed.searchParams.get("page") ?? "1", 10);
+        requestedPages.push(page);
+        if (page === 1) return new Response(JSON.stringify(page1), { status: 200 });
+        if (page === 2) return new Response(JSON.stringify(page2), { status: 200 });
+        return new Response(JSON.stringify([]), { status: 200 });
+      });
+
+      const client = new ForgeClient({ host: "forge.example.com" });
+      const labels = await client.listLabels("org/repo");
+      expect(labels).toHaveLength(80);
+      expect(labels?.[0]?.name).toBe("label-1");
+      expect(labels?.[49]?.name).toBe("label-50");
+      expect(labels?.[50]?.name).toBe("label-51");
+      expect(labels?.[79]?.name).toBe("label-80");
+      expect(requestedPages).toEqual([1, 2, 3]);
+    });
+
+    it("stops immediately on page 1 when repository has 0 labels", async () => {
+      const requestedPages: number[] = [];
+      stubFetch((url) => {
+        const parsed = new URL(url);
+        const page = parseInt(parsed.searchParams.get("page") ?? "1", 10);
+        requestedPages.push(page);
+        return new Response(JSON.stringify([]), { status: 200 });
+      });
+
+      const client = new ForgeClient({ host: "forge.example.com" });
+      const labels = await client.listLabels("org/repo");
+      expect(labels).toEqual([]);
+      expect(requestedPages).toEqual([1]);
+    });
+  });
 });

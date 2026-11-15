@@ -553,3 +553,45 @@ describe("Automation tiers & repo groups (#1282)", () => {
     expect(resolveRepoAutomationTier(undefined, "xpufx-org/unknown")).toBe("full-active");
   });
 });
+
+describe("ForgeClient.listLabels pagination", () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("paginates beyond 50 labels until an empty page is returned", async () => {
+    const page1 = Array.from({ length: 50 }, (_, i) => ({
+      id: i + 1,
+      name: `label-${i + 1}`,
+      color: "112233",
+    }));
+    const page2 = Array.from({ length: 30 }, (_, i) => ({
+      id: i + 51,
+      name: `label-${i + 51}`,
+      color: "445566",
+    }));
+
+    const requestedPages: number[] = [];
+    globalThis.fetch = ((input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      expect(url).toContain("/api/v1/repos/org/repo/labels");
+      const parsed = new URL(url);
+      const page = parseInt(parsed.searchParams.get("page") ?? "1", 10);
+      requestedPages.push(page);
+      if (page === 1) return Promise.resolve(new Response(JSON.stringify(page1), { status: 200 }));
+      if (page === 2) return Promise.resolve(new Response(JSON.stringify(page2), { status: 200 }));
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    }) as typeof fetch;
+
+    const client = new ForgeClient({ host: "forge.example.com" });
+    const labels = await client.listLabels("org/repo");
+    expect(labels).toHaveLength(80);
+    expect(labels?.[0]?.name).toBe("label-1");
+    expect(labels?.[49]?.name).toBe("label-50");
+    expect(labels?.[50]?.name).toBe("label-51");
+    expect(labels?.[79]?.name).toBe("label-80");
+    expect(requestedPages).toEqual([1, 2, 3]);
+  });
+});

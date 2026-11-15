@@ -426,11 +426,11 @@ export class ForgeClient {
     for (let page = 1; page <= 10; page += 1) {
       const payload = await this.request(`/repos/${repo}/labels?limit=100&page=${page}`);
       if (!Array.isArray(payload)) return null;
+      if (payload.length === 0) break;
       for (const entry of payload) {
         const label = toLabel(entry);
         if (label) labels.push(label);
       }
-      if (payload.length < 100) break;
     }
     return labels;
   }

@@ -65,11 +65,20 @@ interface CommandCall {
   inputText?: string;
 }
 
+interface LabelCall {
+  hostname: string;
+  repo: string;
+  issueNumber: number;
+  label: string;
+}
+
 function fakeIo(comments: ForgejoComment[], runResult = true): {
-  io: Pick<IssuesCheckIo, "getIssueComments" | "runStaleWipCommand">;
+  io: Pick<IssuesCheckIo, "getIssueComments" | "runStaleWipCommand" | "addIssueLabel">;
   calls: CommandCall[];
+  labelCalls: LabelCall[];
 } {
   const calls: CommandCall[] = [];
+  const labelCalls: LabelCall[] = [];
   return {
     io: {
       getIssueComments: async () => comments,
@@ -77,8 +86,13 @@ function fakeIo(comments: ForgejoComment[], runResult = true): {
         calls.push({ command, inputText });
         return runResult;
       },
+      addIssueLabel: async (hostname, repo, issueNumber, label) => {
+        labelCalls.push({ hostname, repo, issueNumber, label });
+        return runResult;
+      },
     },
     calls,
+    labelCalls,
   };
 }
 
@@ -498,7 +512,7 @@ describe("attention/orchestrator classification and state/triage hygiene (#1264)
   });
 
   it("sweepStatelessIssues files only state-less open issues", async () => {
-    const { io, calls } = fakeIo([]);
+    const { io, labelCalls } = fakeIo([]);
     const results = await sweepStatelessIssues(io, "host", "org/repo", [
       issue(1, { labels: ["kind/feature"] }),
       issue(2, { labels: ["state/triage"] }),
@@ -506,31 +520,39 @@ describe("attention/orchestrator classification and state/triage hygiene (#1264)
       issue(4, { labels: ["kind/feature"], state: "closed" }),
     ]);
     assert.deepEqual(results, [{ number: 1, filed: true, dry_run: false }]);
-    assert.equal(calls.length, 1);
-    const cmd = calls[0].command.join(" ");
-    assert.ok(cmd.includes("issue edit 1"));
-    assert.ok(cmd.includes("--add-label state/triage"));
-    assert.ok(!cmd.includes("--remove-label"));
+    assert.equal(labelCalls.length, 1);
+    assert.deepEqual(labelCalls[0], {
+      hostname: "host",
+      repo: "org/repo",
+      issueNumber: 1,
+      label: "state/triage",
+    });
   });
 
   it("normalizeStatelessIssue dry run writes nothing", async () => {
-    const { io, calls } = fakeIo([]);
+    const { io, calls, labelCalls } = fakeIo([]);
     const result = await normalizeStatelessIssue(io, "host", "org/repo", issue(7, { labels: ["kind/feature"] }), {
       dryRun: true,
     });
     assert.deepEqual(result, { number: 7, filed: true, dry_run: true });
     assert.deepEqual(calls, []);
+    assert.deepEqual(labelCalls, []);
   });
 
   it("runIssuesCheck wires the state-triage sweep and honours normalizeState: false", async () => {
     const stateless = issue(1, { labels: ["kind/feature"] });
     const triaged = issue(2, { labels: ["state/triage", "kind/bug"] });
+    const labelCalls: LabelCall[] = [];
     const makeIo = (commands: string[][]): IssuesCheckIo => ({
       getOpenIssues: async () => ({ ok: true, issues: [stateless, triaged] }),
       getLatestComments: async () => [],
       getIssueComments: async () => [],
       runStaleWipCommand: async (command) => {
         commands.push(command);
+        return true;
+      },
+      addIssueLabel: async (hostname, repo, issueNumber, label) => {
+        labelCalls.push({ hostname, repo, issueNumber, label });
         return true;
       },
       loadCache: async () => ({}),
@@ -546,8 +568,13 @@ describe("attention/orchestrator classification and state/triage hygiene (#1264)
       now: NOW,
     });
     assert.deepEqual(outcome.stateTriage, [{ number: 1, filed: true, dry_run: false }]);
-    assert.equal(commands.length, 1);
-    assert.ok(commands[0].join(" ").includes("--add-label state/triage"));
+    assert.equal(labelCalls.length, 1);
+    assert.deepEqual(labelCalls[0], {
+      hostname: "host",
+      repo: "org/repo",
+      issueNumber: 1,
+      label: "state/triage",
+    });
 
     const skippedCommands: string[][] = [];
     const skipped = await runIssuesCheck({
@@ -560,6 +587,36 @@ describe("attention/orchestrator classification and state/triage hygiene (#1264)
     });
     assert.deepEqual(skipped.stateTriage, []);
     assert.equal(skippedCommands.length, 0);
+  });
+
+  it("normalizeStatelessIssue uses ForgeClient directly when io.addIssueLabel is omitted", async () => {
+    const originalFetch = globalThis.fetch;
+    const fetchCalls: { url: string; method?: string; body?: any }[] = [];
+    globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      fetchCalls.push({ url, method: init?.method, body: init?.body });
+      if (url.includes("/issues/42/labels") && init?.method === "PUT") {
+        return Promise.resolve(new Response(JSON.stringify([{ id: 10, name: "state/triage" }]), { status: 200 }));
+      }
+      if (url.includes("/issues/42")) {
+        return Promise.resolve(new Response(JSON.stringify({ number: 42, labels: [] }), { status: 200 }));
+      }
+      if (url.includes("/labels")) {
+        return Promise.resolve(new Response(JSON.stringify([{ id: 10, name: "state/triage" }]), { status: 200 }));
+      }
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    }) as typeof fetch;
+
+    try {
+      const io: Pick<IssuesCheckIo, "runStaleWipCommand"> = {
+        runStaleWipCommand: async () => false,
+      };
+      const result = await normalizeStatelessIssue(io, "forge.example.com", "org/repo", issue(42, { labels: ["kind/feature"] }));
+      assert.deepEqual(result, { number: 42, filed: true, dry_run: false });
+      assert.ok(fetchCalls.some((c) => c.method === "PUT" && c.url.includes("/repos/org/repo/issues/42/labels")));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 

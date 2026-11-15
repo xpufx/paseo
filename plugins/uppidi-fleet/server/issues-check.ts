@@ -30,7 +30,7 @@ import {
   LABEL_ALIASES,
   canonicalLabel,
 } from "@xpufx/backend-tickets/shared";
-import { resolveForgeToken as resolveBackendForgeToken } from "@xpufx/backend-tickets/server";
+import { ForgeClient, resolveForgeToken as resolveBackendForgeToken } from "@xpufx/backend-tickets/server";
 import { forgejoApiGet, forgejoToken } from "./forgejo-api.js";
 import type { PlaybookStageName, PlaybookProfile } from "../shared/contracts.js";
 import {
@@ -532,7 +532,9 @@ export interface StateTriageResult {
  * added, preserving priority, kind, attention, and every unrelated label.
  */
 export async function normalizeStatelessIssue(
-  io: Pick<IssuesCheckIo, "runStaleWipCommand">,
+  io: Pick<IssuesCheckIo, "runStaleWipCommand"> & {
+    addIssueLabel?: (hostname: string, repo: string, issueNumber: number, label: string) => Promise<boolean>;
+  },
   hostname: string,
   repo: string,
   issue: ForgejoIssue,
@@ -540,24 +542,21 @@ export async function normalizeStatelessIssue(
 ): Promise<StateTriageResult> {
   const number = issue.number;
   if (dryRun) return { number, filed: true, dry_run: true };
-  const filed = await io.runStaleWipCommand([
-    "teax",
-    "issue",
-    "edit",
-    String(number),
-    "--hostname",
-    hostname,
-    "-R",
-    repo,
-    "--add-label",
-    TRIAGE_STATE_LABEL,
-  ]);
-  return { number, filed, dry_run: false };
+  if (typeof io.addIssueLabel === "function") {
+    const filed = await io.addIssueLabel(hostname, repo, number, TRIAGE_STATE_LABEL);
+    return { number, filed, dry_run: false };
+  }
+  const token = await resolveIssuesCheckToken(hostname);
+  const client = new ForgeClient({ host: hostname, token: token ?? undefined });
+  const result = await client.setLabels(repo, number, [TRIAGE_STATE_LABEL], []);
+  return { number, filed: result !== null, dry_run: false };
 }
 
 /** File every open issue that carries no `state/*` label under `state/triage`. */
 export async function sweepStatelessIssues(
-  io: Pick<IssuesCheckIo, "runStaleWipCommand">,
+  io: Pick<IssuesCheckIo, "runStaleWipCommand"> & {
+    addIssueLabel?: (hostname: string, repo: string, issueNumber: number, label: string) => Promise<boolean>;
+  },
   hostname: string,
   repo: string,
   issues: ForgejoIssue[],
@@ -1072,6 +1071,7 @@ export interface IssuesCheckIo {
   runStaleWipCommand(command: string[], inputText?: string): Promise<boolean>;
   loadCache(repo: string): Promise<Record<string, IssueSignature>>;
   saveCache(state: Record<string, IssueSignature>, repo: string): Promise<void>;
+  addIssueLabel?(hostname: string, repo: string, issueNumber: number, label: string): Promise<boolean>;
 }
 
 /** One teax invocation; mirrors the Python `run_cmd` contract (stdout only). */
@@ -1198,6 +1198,13 @@ export function createDefaultIssuesCheckIo(runner?: TeaxRunner): IssuesCheckIo {
         return parseJsonList<ForgejoComment>(out) ?? [];
       },
 
+      async addIssueLabel(hostname, repo, issueNumber, label) {
+        const token = await resolveIssuesCheckToken(hostname);
+        const client = new ForgeClient({ host: hostname, token: token ?? undefined });
+        const result = await client.setLabels(repo, issueNumber, [label], []);
+        return result !== null;
+      },
+
       runStaleWipCommand,
 
       async loadCache(repo) {
@@ -1264,6 +1271,13 @@ export function createDefaultIssuesCheckIo(runner?: TeaxRunner): IssuesCheckIo {
       if (res.outcome !== "ok") return [];
       const data = Array.isArray(res.data) ? res.data : null;
       return data ?? [];
+    },
+
+    async addIssueLabel(hostname, repo, issueNumber, label) {
+      const token = await resolveIssuesCheckToken(hostname);
+      const client = new ForgeClient({ host: hostname, token: token ?? undefined });
+      const result = await client.setLabels(repo, issueNumber, [label], []);
+      return result !== null;
     },
 
     runStaleWipCommand,
